@@ -240,6 +240,15 @@ function normalizeGroupTitle(title) {
     .replace(/[^a-z0-9]+/g, "");
 }
 
+// Without createProperties.windowId, Chrome puts a new group in the last
+// focused window, which may be a popup or picture-in-picture window that
+// cannot hold tabs: the call then fails with "Tabs can only be moved to and
+// from normal windows."
+async function groupInNewGroup(tabIds) {
+  const { windowId } = await chrome.tabs.get(tabIds[0]);
+  return chrome.tabs.group({ tabIds, createProperties: { windowId } });
+}
+
 async function findGroupByTitle(title) {
   if (typeof title !== "string" || title.length === 0) return undefined;
   const normalized = normalizeGroupTitle(title);
@@ -296,7 +305,7 @@ async function ensureReservedNativeGroup(seedTabIds) {
   let group = await findGroupByTitle(RESERVED_GROUP_TITLE);
   if (group) return group;
 
-  const groupId = await chrome.tabs.group({ tabIds: seedTabIds });
+  const groupId = await groupInNewGroup(seedTabIds);
   await chrome.tabGroups.update(groupId, {
     title: RESERVED_GROUP_TITLE,
     collapsed: true,
@@ -307,7 +316,7 @@ async function ensureReservedNativeGroup(seedTabIds) {
 async function createGroup(name) {
   // Create a blank tab and group it
   const tab = await chrome.tabs.create({ active: false });
-  const groupId = await chrome.tabs.group({ tabIds: [tab.id] });
+  const groupId = await groupInNewGroup([tab.id]);
   await chrome.tabGroups.update(groupId, { title: name, collapsed: false });
   await collapseAllExcept(groupId);
   return { group_id: groupId };
@@ -354,7 +363,7 @@ async function addTab(groupName, url, active = false, locator) {
   let result;
   if (!group) {
     const tab = await chrome.tabs.create({ url, active });
-    const groupId = await chrome.tabs.group({ tabIds: [tab.id] });
+    const groupId = await groupInNewGroup([tab.id]);
     const created = await chrome.tabGroups.update(groupId, {
       title: groupName,
       collapsed: false,
@@ -392,7 +401,7 @@ async function moveTab(groupName, locator) {
   if (!activeTab) throw new Error("No active tab found");
 
   if (!group) {
-    const groupId = await chrome.tabs.group({ tabIds: [activeTab.id] });
+    const groupId = await groupInNewGroup([activeTab.id]);
     const created = await chrome.tabGroups.update(groupId, {
       title: groupName,
       collapsed: false,
@@ -754,7 +763,7 @@ async function regroupTabs(title, urls, reopenMissing = false) {
     await chrome.tabs.group({ tabIds: tabIdsToGroup, groupId: existingGroup.id });
     groupId = existingGroup.id;
   } else {
-    groupId = await chrome.tabs.group({ tabIds: tabIdsToGroup });
+    groupId = await groupInNewGroup(tabIdsToGroup);
     await chrome.tabGroups.update(groupId, { title, collapsed: true });
   }
 
@@ -1117,7 +1126,7 @@ async function openTabs(urls, groupId, title, color) {
     await chrome.tabs.group({ tabIds, groupId: group.id });
     resultGroupId = group.id;
   } else if (typeof title === "string" && title !== "") {
-    resultGroupId = await chrome.tabs.group({ tabIds });
+    resultGroupId = await groupInNewGroup(tabIds);
     await chrome.tabGroups.update(resultGroupId, { title, ...(color ? { color } : {}) });
   }
   return { opened: tabIds.length, tab_ids: tabIds, group_id: resultGroupId };
